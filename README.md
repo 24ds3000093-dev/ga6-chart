@@ -1,2 +1,1 @@
-This repository contains the outputs for the IIT Madras Tools in Data Science GA6 chart extraction task.
-It includes the extracted revenue numbers and reproducible extraction instructions for review.
+This repo contains files and scripts to extract daily revenue values from an interactive chart for the IIT Madras data science assignment (GA6). Source values were taken from page JS, not visually estimated.
