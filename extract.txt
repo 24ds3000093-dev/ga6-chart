@@ -1,0 +1,3 @@
+Data was extracted from captured/network/001__questionData.txt:
+- The JSON block starting 'const {type,points}=...' contains an array mapping each label (D01..D12) to a 'bucket'.
+- The y axis has ticks at 0/25/50/75/100k, with bucket multipliers of 1000 (bucket 1 = ,000). Scripted extraction: each bucket * 1,000 (with three zeros).
