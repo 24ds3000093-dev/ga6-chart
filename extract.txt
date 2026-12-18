@@ -1,1 +1,93 @@
-Extracted data from captured/network/001__questionData.txt.\nScripted extraction: The "points" array in window JS contains label (D01-D12) and bucket (y-axis, in thousands). Multiply bucket each by 1000 for dollar revenue. Scripted with Python from /tmp/simple_points.json.
+How the values were extracted (reproducible):
+1. Open the chart page and save its HTML.
+2. The page script holds {type, points}; each point has a label (D01..), a rough bucket and a PNG image
+   that shows the exact value in a pixel font (shown in the tooltip on hover).
+3. Run the script below on the saved page: it decodes every PNG, splits it into glyphs and matches
+   each glyph to digit templates, then checks the values against the bucket heights.
+
+----- chart_ocr.py -----
+"""Read the exact revenue values from the GA6 'chart without a CSV' page.
+
+The chart page embeds  const {type,points}={...}  where each point has a label (D01..),
+a rough 'bucket' (dot height) and an 'image': a PNG of the exact value in a pixel font.
+This script decodes each PNG, splits it into glyphs and matches them to digit templates.
+Usage:  python chart_ocr.py <saved chart page or network response file>
+"""
+import base64, io, json, re, sys
+from PIL import Image
+
+def _grid(png):
+    im = Image.open(io.BytesIO(png)).convert("L")
+    W, H = im.size; px = im.load()
+    on = [[px[x, y] < 128 for x in range(W)] for y in range(H)]
+    # pixel-font scale = shortest run of ink in any row/column
+    runs = []
+    for row in on:
+        r = 0
+        for v in row + [False]:
+            if v: r += 1
+            elif r: runs.append(r); r = 0
+    s = max(1, min(runs)) if runs else 1
+    g = [[on[y][x] for x in range(0, W - W % s, s)] for y in range(0, H - H % s, s)]
+    return g
+
+def glyphs_from_png(png):
+    g = _grid(png)
+    rows = [y for y in range(len(g)) if any(g[y])]
+    if not rows: return []
+    g = g[rows[0]:rows[-1] + 1]
+    W = len(g[0])
+    cols = [any(r[x] for r in g) for x in range(W)]
+    out, x = [], 0
+    while x < W:
+        if cols[x]:
+            x0 = x
+            while x < W and cols[x]: x += 1
+            out.append("/".join("".join("#" if r[c] else "." for c in range(x0, x)) for r in g))
+        else:
+            x += 1
+    return out
+
+TEMPLATES = {"0": ".###./#...#/#..##/#.#.#/##..#/#...#/.###.", "1": ".#./##./.#./.#./.#./.#./###", "2": ".###./#...#/....#/...#./..#../.#.../#####", "3": "####./....#/....#/.###./....#/....#/####.", "4": "...#./..##./.#.#./#..#./#####/...#./...#.", "5": "#####/#..../#..../####./....#/....#/####.", "6": ".###./#..../#..../####./#...#/#...#/.###.", "7": "#####/....#/...#./..#../.#.../.#.../.#...", "8": ".###./#...#/#...#/.###./#...#/#...#/.###.", "9": ".###./#...#/#...#/.####/....#/....#/.###."}
+
+def _dist(a, b):
+    if a == b: return 0
+    ra, rb = a.split("/"), b.split("/")
+    if len(ra) != len(rb): return 999
+    w = max(len(ra[0]), len(rb[0]))
+    ra = [r.ljust(w, ".") for r in ra]; rb = [r.ljust(w, ".") for r in rb]
+    return sum(x != y for p, q in zip(ra, rb) for x, y in zip(p, q))
+
+def read_number(png):
+    digits, worst = "", 0
+    for gl in glyphs_from_png(png):
+        best = min(TEMPLATES, key=lambda d: _dist(gl, TEMPLATES[d]))
+        d = _dist(gl, TEMPLATES[best])
+        if d > 6:            # not a digit (comma, $ sign ...): skip it
+            continue
+        digits += best; worst = max(worst, d)
+    return int(digits) if digits else None, worst
+
+def extract(text):
+    m = re.search(r"\{\s*\"type\"\s*:\s*\"(\w+)\"\s*,\s*\"points\"\s*:\s*\[", text)
+    start = m.start() if m else text.index('"points"') - 1
+    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    aid = re.search(r"Assignment ID:\s*(?:<[^>]+>)?\s*([A-Za-z0-9_-]+)", text)
+    values, notes = {}, []
+    for p in obj["points"]:
+        png = base64.b64decode(p["image"].split(",", 1)[1])
+        v, worst = read_number(png)
+        values[p["label"]] = v
+        if worst: notes.append(f"{p['label']}: fuzzy match (distance {worst})")
+    # sanity check: exact values should line up with the rough bucket heights
+    pairs = [(values[p["label"]], p.get("bucket")) for p in obj["points"] if p.get("bucket")]
+    if pairs:
+        unit = sorted(v / b for v, b in pairs if v)[len(pairs) // 2]
+        off = [lbl for (v, b), lbl in zip(pairs, [p["label"] for p in obj["points"]]) if v is None or abs(v / unit - b) > 1.0]
+        if off: notes.append("values far from their bucket: " + ", ".join(off))
+    return (aid.group(1) if aid else None), obj.get("type"), values, notes
+
+if __name__ == "__main__":
+    a, t, v, n = extract(open(sys.argv[1], encoding="utf-8", errors="replace").read())
+    print(json.dumps({"assignment": a, "values": v}))
+    print("chart type:", t, "| notes:", n or "none", file=sys.stderr)

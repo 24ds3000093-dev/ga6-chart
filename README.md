@@ -1,1 +1,4 @@
-This repo contains files and scripts to extract daily revenue values from an interactive chart for the IIT Madras data science assignment (GA6). Source values were taken from page JS, not visually estimated.
+# GA6 chart report
+
+Exact daily revenue read from an interactive chart (no CSV).
+`report.json` maps each date code to whole-dollar revenue. `extract.txt` has the extraction script.
